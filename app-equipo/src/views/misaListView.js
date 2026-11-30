@@ -134,6 +134,11 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
   const selectedHora = hora || '';
   const space = getCurrentSpaceKey();
   const categories = getAllCategories(space);
+  // De ENTRADA a SALIDA = los momentos de la misa que se muestran siempre;
+  // lo que quedó después de SALIDA va plegado (ver renderCategories).
+  const indiceSalida = categories.indexOf('SALIDA');
+  const enLista = indiceSalida === -1 ? categories : categories.slice(0, indiceSalida + 1);
+  const otras = indiceSalida === -1 ? [] : categories.slice(indiceSalida + 1);
 
   // Armar y guardar la lista (elegir canciones) NO pide sesión de verdad
   // si el dispositivo ya dijo "¿quién sos?" (ver cronogramaView.js) — para
@@ -232,21 +237,26 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
       }
       <div class="misa-categories" id="misa-categories-wrap"></div>
 
-      <div class="form-actions">
+      ${
+        Object.keys(items).length
+          ? `<div class="form-actions"><a class="btn" href="#/ensayar/${selectedFecha}/${encodeURIComponent(selectedHora)}">👁️ Ensayo (con acordes)</a></div>`
+          : ''
+      }
+
+      ${allMisas.length ? renderMisasGuardadas(allMisas, fechasHorasPublicadas, todayIso()) : ''}
+
+      <!-- Siempre a la vista, al pie de la pantalla: no hace falta bajar toda
+           la lista para guardar o ir a publicar. Va al final del contenido a
+           propósito (un sticky solo se queda pegado mientras su lugar natural
+           está más abajo). -->
+      <div class="sticky-actions">
         <button class="btn btn-accent" id="save-btn" ${puedeEditar ? '' : 'disabled'}>Guardar lista</button>
         ${
           tieneSesionReal
-            ? `<a class="btn" id="publish-link" href="#/publicar/${selectedFecha}/${encodeURIComponent(selectedHora)}">Ir a publicar →</a>`
-            : ''
-        }
-        ${
-          Object.keys(items).length
-            ? `<a class="btn" href="#/ensayar/${selectedFecha}/${encodeURIComponent(selectedHora)}">👁️ Ensayo (con acordes)</a>`
+            ? `<a class="btn" id="publish-link" href="#/publicar/${selectedFecha}/${encodeURIComponent(selectedHora)}" title="Guarda la lista y abre la pantalla para publicarla">Publicar →</a>`
             : ''
         }
       </div>
-
-      ${allMisas.length ? renderMisasGuardadas(allMisas, fechasHorasPublicadas, todayIso()) : ''}
     </div>
   `;
 
@@ -255,9 +265,35 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
   let filterTag = '';
 
   function renderCategories(selections) {
-    categoriesWrapEl.innerHTML = categories
-      .map((cat, i) => renderCategoryRow(cat, songsByCategory[i], toIdArray(selections[cat]), puedeEditar, cancionPorId))
-      .join('');
+    const fila = (cat) =>
+      renderCategoryRow(cat, songsByCategory[categories.indexOf(cat)], toIdArray(selections[cat]), puedeEditar, cancionPorId);
+    // Lo que se ve de entrada son los momentos de la misa, de ENTRADA a
+    // SALIDA. Las carpetas que quedaron DESPUÉS de SALIDA (ej. los tiempos:
+    // Cuaresma, Semana Santa...) van plegadas en "Otras carpetas": siguen
+    // ahí por si hace falta (y lo que se elija se guarda igual), pero no
+    // alargan la lista. El orden es el mismo de siempre (flechas ↑↓ en el
+    // Cancionero, se comparte con todo el equipo).
+    const conCanciones = otras.filter((cat) => toIdArray(selections[cat]).length > 0);
+    // Se conserva abierto/cerrado al repintar (cambiar el filtro, traer la
+    // última publicada); si hay algo elegido ahí adentro, se muestra abierto.
+    const estabaAbierto = categoriesWrapEl.querySelector('.misa-otras')?.open;
+    const abrirOtras = estabaAbierto || conCanciones.length > 0;
+    categoriesWrapEl.innerHTML = `
+      ${enLista.map(fila).join('')}
+      ${
+        otras.length
+          ? `<details class="misa-otras"${abrirOtras ? ' open' : ''}>
+              <summary>Otras carpetas (${otras.length})${conCanciones.length ? ' · con canciones elegidas' : ''}</summary>
+              <p class="chord-editor-hint">
+                Son las carpetas que están después de SALIDA (por ejemplo los
+                tiempos). Para que una aparezca arriba, en la lista de la
+                misa, subila con las flechas ↑ en el Cancionero hasta antes de SALIDA.
+              </p>
+              ${otras.map(fila).join('')}
+            </details>`
+          : ''
+      }
+    `;
     // Al repintar (cambiar el filtro, traer la última publicada) lo ya
     // elegido cambia: que los botones de "Sugerencias" lo reflejen.
     sincronizarBotonesSugerencias();
@@ -305,22 +341,48 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
     const category = picker.dataset.category;
     const songs = songsPorCategoria.get(category) || [];
     const yaElegidas = idsYaElegidas(picker);
-    const disponibles = songs.filter((song) => !yaElegidas.has(song.id) && songMatchesFilter(song, filterTag));
-    const filtradas = filterSongs(disponibles, texto);
+    const disponible = (song) => !yaElegidas.has(song.id) && songMatchesFilter(song, filterTag);
+    const deLaCarpeta = filterSongs(songs.filter(disponible), texto);
+
+    // Sin escribir, solo se ofrecen las de la carpeta (la lista corta de
+    // siempre). Al escribir, se busca también en TODO el cancionero, con las
+    // de la carpeta primero: una carpeta recién creada todavía no tiene
+    // canciones asignadas, y sin esto no habría forma de elegir ninguna acá
+    // (la carpeta quedaba vacía y no salía en lo publicado).
+    const idsDeLaCarpeta = new Set(songs.map((song) => song.id));
+    const deOtras = texto.trim()
+      ? filterSongs(
+          todasLasCancionesDelEspacio.filter((song) => !idsDeLaCarpeta.has(song.id) && disponible(song)),
+          texto
+        )
+      : [];
+
+    const opcion = (song) => `
+        <button type="button" class="song-picker-option" data-song-id="${song.id}" data-song-label="${escapeAttr(songLabel(song))}">
+          ${escapeHtml(songLabel(song))}
+        </button>`;
+    const MAX = 60;
+    const mostrarCarpeta = deLaCarpeta.slice(0, MAX);
+    const mostrarOtras = deOtras.slice(0, Math.max(0, MAX - mostrarCarpeta.length));
+    const total = deLaCarpeta.length + deOtras.length;
+    const carpetaVacia = songs.length === 0;
 
     const dropdown = picker.querySelector('.song-picker-dropdown');
     dropdown.innerHTML = `
-      ${filtradas
-        .slice(0, 60)
-        .map(
-          (song) => `
-        <button type="button" class="song-picker-option" data-song-id="${song.id}" data-song-label="${escapeAttr(songLabel(song))}">
-          ${escapeHtml(songLabel(song))}
-        </button>`
-        )
-        .join('')}
-      ${filtradas.length === 0 ? `<p class="song-picker-empty">No hay canciones que coincidan.</p>` : ''}
-      ${filtradas.length > 60 ? `<p class="song-picker-empty">Y ${filtradas.length - 60} más — seguí escribiendo para acotar.</p>` : ''}
+      ${mostrarCarpeta.map(opcion).join('')}
+      ${
+        mostrarOtras.length
+          ? `${mostrarCarpeta.length ? `<p class="song-picker-empty">De otras carpetas</p>` : ''}${mostrarOtras.map(opcion).join('')}`
+          : ''
+      }
+      ${
+        total === 0
+          ? carpetaVacia && !texto.trim()
+            ? `<p class="song-picker-empty">Esta carpeta todavía no tiene canciones. Escribí para buscar en todo el cancionero.</p>`
+            : `<p class="song-picker-empty">No hay canciones que coincidan.</p>`
+          : ''
+      }
+      ${total > MAX ? `<p class="song-picker-empty">Y ${total - MAX} más — seguí escribiendo para acotar.</p>` : ''}
     `;
     dropdown.hidden = false;
   }
@@ -548,6 +610,19 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
     // cambiado (un cambio de hash a la misma ruta no dispara el router).
     await renderMisaListView(container, { fecha: fechaInput.value, hora: horaInput.value });
     syncMisasNow(); // en segundo plano, para que le llegue rápido al resto del equipo
+  });
+
+  // "Ir a publicar" lee la lista GUARDADA, no lo que está en pantalla: si se
+  // eligieron canciones y se iba directo a publicar sin tocar "Guardar
+  // lista", esas canciones (por ejemplo las de una carpeta recién agregada)
+  // no salían publicadas. Por eso, al tocarlo, se guarda primero.
+  container.querySelector('#publish-link')?.addEventListener('click', async (event) => {
+    if (!puedeEditar) return;
+    event.preventDefault();
+    const destino = event.currentTarget.getAttribute('href');
+    await saveMisa(space, fechaInput.value, horaInput.value, readCurrentSelections());
+    syncMisasNow(); // en segundo plano
+    window.location.hash = destino;
   });
 
   // Al entrar a esta pantalla, se sincroniza en segundo plano — así, si

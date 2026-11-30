@@ -2805,3 +2805,62 @@ a {
     font-size: 0.9rem;
   }
 }
+
+/* --- Barra de acciones fija al pie (Lista de misa y Publicar) ---
+   Dentro de .form-view (que es el que scrollea): queda pegada abajo mientras
+   se recorre la lista, así Guardar / Publicar siempre están a mano. Va como
+   último elemento del contenido para que se mantenga fija todo el recorrido. */
+.sticky-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  /* Ocupa todo el ancho (cancela el relleno de .form-view) y tapa lo que pasa por detrás. */
+  margin: 0 -16px -16px;
+  padding: 10px 16px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.25);
+}
+
+.sticky-actions .btn {
+  flex: 1 1 140px;
+  text-align: center;
+  justify-content: center;
+}
+
+.sticky-actions-col {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
+.sticky-actions-col .btn {
+  flex: 0 0 auto;
+}
+
+.sticky-actions .warning-box {
+  margin: 0;
+}
+
+/* "Otras carpetas" plegadas en Lista de misa (tiempos y especiales). */
+.misa-otras {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.misa-otras > summary {
+  cursor: pointer;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  list-style-position: inside;
+}
+
+.misa-otras[open] > summary {
+  margin-bottom: 10px;
+}

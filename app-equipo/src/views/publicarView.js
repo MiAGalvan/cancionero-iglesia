@@ -62,9 +62,9 @@ export async function renderPublicarView(container, { fecha, hora = '' }) {
             </ul>`
       }
 
-      <div id="publish-status" class="warning-box" hidden></div>
-
-      <div class="form-actions">
+      <!-- Fijo al pie: el botón y el resultado se ven sin bajar por la lista. -->
+      <div class="sticky-actions sticky-actions-col">
+        <div id="publish-status" class="warning-box" hidden></div>
         <button
           class="btn btn-accent"
           id="publish-btn"
