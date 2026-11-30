@@ -28,6 +28,7 @@ export async function renderListaPublicadaView(container) {
     ? getCurrentSpaceKey()
     : spaces[0].key;
   let refreshTimer = null;
+  let ultimaFirma = '';
 
   container.innerHTML = `
     <div class="topbar">
@@ -54,11 +55,10 @@ export async function renderListaPublicadaView(container) {
     tabButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.spaceTab === selectedSpace));
   }
 
-  async function load() {
-    if (!isSupabaseConfigured) {
-      contentEl.innerHTML = `<div class="warning-box">Falta configurar Supabase.</div>`;
-      return;
-    }
+  // Pide a Supabase lo publicado. Devuelve null si no se pudo (sin conexión,
+  // señal mala...) en vez de tirar error: en ese caso se usa la copia guardada.
+  async function traerDeLaRed() {
+    if (sinConexion()) return null;
     const [listaResult, anunciosResult, logoResult] = await Promise.all([
       supabase
         .from('lista_actual')
@@ -73,19 +73,59 @@ export async function renderListaPublicadaView(container) {
         .order('updated_at', { ascending: false }),
       supabase.from('espacio_logos').select('logo_url').eq('space', selectedSpace).maybeSingle(),
     ]);
+    if (listaResult.error) return null;
+    return {
+      data: listaResult.data || [],
+      // Si solo fallaron las novedades o el logo, se sigue con lo que había
+      // guardado de ellos en vez de mostrarlos vacíos.
+      anuncios: anunciosResult.error ? null : anunciosResult.data,
+      logoUrl: logoResult.error ? null : logoResult.data?.logo_url || '',
+    };
+  }
 
-    const { data, error } = listaResult;
-    const anuncios = anunciosResult.error ? [] : anunciosResult.data;
-    const logoHtml = logoResult.error || !logoResult.data?.logo_url
-      ? ''
-      : `<div class="parish-banner"><img src="${escapeHtml(logoResult.data.logo_url)}" alt="" /></div>`;
-
-    if (error) {
-      contentEl.innerHTML = `<div class="warning-box">No se pudo cargar (revisá la conexión).</div>`;
+  async function load() {
+    if (!isSupabaseConfigured) {
+      contentEl.innerHTML = `<div class="warning-box">Falta configurar Supabase.</div>`;
       return;
     }
+    const cache = leerCache(selectedSpace);
+    const red = await traerDeLaRed();
+
+    let data;
+    let anuncios;
+    let logoUrl;
+    let desdeCache = false;
+    if (red) {
+      data = red.data;
+      anuncios = red.anuncios ?? cache?.anuncios ?? [];
+      logoUrl = red.logoUrl ?? cache?.logoUrl ?? '';
+      guardarCache(selectedSpace, data, anuncios, logoUrl);
+    } else if (cache) {
+      // Sin conexión (o con señal que no alcanza): se sigue leyendo la última
+      // lista que se vio en este dispositivo.
+      data = cache.data;
+      anuncios = cache.anuncios;
+      logoUrl = cache.logoUrl;
+      desdeCache = true;
+    } else {
+      ultimaFirma = '';
+      contentEl.innerHTML = `<div class="warning-box">Sin conexión, y en este dispositivo todavía no hay una lista guardada. Abrí esta pantalla una vez con internet y después va a quedar disponible sin conexión.</div>`;
+      return;
+    }
+
+    const avisoOffline = desdeCache
+      ? `<div class="warning-box">📴 Sin conexión: se muestra la última lista que se vio en este dispositivo (guardada el ${escapeHtml(
+          formatGuardado(cache.guardadoEn)
+        )}). Cuando haya internet se actualiza sola.</div>`
+      : '';
+    const logoHtml = logoUrl
+      ? `<div class="parish-banner"><img src="${escapeHtml(logoUrl)}" alt="" onerror="this.parentElement.remove()" /></div>`
+      : '';
+
     if (!data || data.length === 0) {
+      ultimaFirma = '';
       contentEl.innerHTML = `
+        ${avisoOffline}
         ${logoHtml}
         <div class="empty-state">Todavía no se publicó ninguna lista para ${escapeHtml(
           getSpaceLabel(selectedSpace)
@@ -106,7 +146,9 @@ export async function renderListaPublicadaView(container) {
     const fila = elegida || masReciente;
     const { fecha, items, published_by } = fila;
     filaActual = fila;
-    const puedeEditar = puedeEditarBase && selectedSpace === getCurrentSpaceKey();
+    // Cambiar una canción publicada necesita internet: con la copia guardada
+    // (sin conexión) el botón no se ofrece.
+    const puedeEditar = puedeEditarBase && selectedSpace === getCurrentSpaceKey() && !desdeCache;
 
     // Si la canción publicada existe en el cancionero de ESTE dispositivo
     // (se busca por uuid, el mismo id que usa la sincronización), el título
@@ -120,7 +162,24 @@ export async function renderListaPublicadaView(container) {
       items.map((item) => (item.song_uuid ? getSongByUuid(item.song_uuid) : null))
     );
 
+    // Se refresca sola cada tanto (y sin conexión vuelve a leer la misma
+    // copia): si no cambió nada, no se repinta — así no se pierde el lugar
+    // donde se estaba leyendo (la pantalla volvía arriba de todo).
+    const firma = JSON.stringify([
+      fila,
+      delMismoDia.map((f) => f.hora || ''),
+      anuncios,
+      logoUrl,
+      desdeCache,
+      avisoCambio,
+      puedeEditar,
+      localMatches.map((local) => local?.id ?? null),
+    ]);
+    if (firma === ultimaFirma && contentEl.childElementCount > 0) return;
+    ultimaFirma = firma;
+
     contentEl.innerHTML = `
+      ${avisoOffline}
       ${logoHtml}
       <p class="qr-url">${formatFecha(fecha)}${fila.hora ? ` · ${escapeHtml(fila.hora)}` : ''}</p>
       ${
@@ -335,6 +394,54 @@ function abrirSelectorCancion({ categoria, tituloActual, canciones, onElegir }) 
 function formatFecha(fecha) {
   const [y, m, d] = fecha.split('-');
   return `${d}/${m}/${y}`;
+}
+
+// --- Copia local de lo último publicado (para leer sin conexión) ----------
+// Cada vez que se carga la lista CON conexión se guarda la del día más
+// reciente de esa parroquia (todos sus horarios, con las letras: pocos KB);
+// sin conexión se muestra esa copia. Es solo lectura: nada de acá sube.
+const CACHE_KEY = 'cancionero-iglesia:lista-publicada-cache';
+
+function sinConexion() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function leerCacheCompleta() {
+  try {
+    const guardado = JSON.parse(localStorage.getItem(CACHE_KEY));
+    return guardado && typeof guardado === 'object' ? guardado : {};
+  } catch {
+    return {};
+  }
+}
+
+function leerCache(space) {
+  const entrada = leerCacheCompleta()[space];
+  return entrada && Array.isArray(entrada.data) ? entrada : null;
+}
+
+function guardarCache(space, data, anuncios, logoUrl) {
+  try {
+    const diaReciente = data.length ? data[0].fecha : null;
+    const todo = leerCacheCompleta();
+    todo[space] = {
+      guardadoEn: new Date().toISOString(),
+      data: diaReciente ? data.filter((fila) => fila.fecha === diaReciente) : [],
+      anuncios: anuncios || [],
+      logoUrl: logoUrl || '',
+    };
+    localStorage.setItem(CACHE_KEY, JSON.stringify(todo));
+  } catch (err) {
+    // Sin lugar o sin acceso al almacenamiento: no pasa nada, solo no queda copia.
+    console.error(err);
+  }
+}
+
+function formatGuardado(iso) {
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return 'una vista anterior';
+  const dos = (n) => String(n).padStart(2, '0');
+  return `${dos(fecha.getDate())}/${dos(fecha.getMonth() + 1)} a las ${dos(fecha.getHours())}:${dos(fecha.getMinutes())}`;
 }
 
 function escapeHtml(text) {
