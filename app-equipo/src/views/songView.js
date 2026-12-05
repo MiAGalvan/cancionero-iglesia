@@ -477,7 +477,7 @@ export async function renderSongView(container, { id, returnTo }) {
   // Cuenta regresiva antes de arrancar: da tiempo a acomodarse (o a que
   // termine la introducción tocada sola) antes de que la letra empiece a
   // moverse. Cambiar acá si hace falta más o menos margen.
-  const START_DELAY_SECONDS = 18;
+  const START_DELAY_SECONDS = 10;
   let countingDown = false;
   let countdownRemaining = 0;
   let countdownIntervalId = null;
