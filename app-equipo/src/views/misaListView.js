@@ -17,6 +17,14 @@ import { getAllCategories, getAllTags, getCurrentSpaceKey, getSpaceLabel, getMod
 import { supabase, isSupabaseConfigured } from '../storage/supabaseClient.js';
 import { getSession } from '../storage/auth.js';
 import { syncMisasNow } from '../storage/misasSync.js';
+import {
+  tituloConFecha,
+  agruparPorMes,
+  claveMes,
+  proximaFechaMismoDia,
+  contarCanciones,
+  resumenCanciones,
+} from '../liturgia/misasGuardadas.js';
 
 // Sin filtro, o si la canción no tiene ninguna etiqueta puesta ("sirve para
 // cualquier época"), siempre se muestra — el filtro solo ESCONDE canciones
@@ -183,7 +191,7 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
         Horario (opcional — dejalo vacío si tu parroquia tiene una sola misa por día)
         <input type="time" id="hora-input" value="${escapeAttr(selectedHora)}" />
       </label>
-      ${selectedHora ? `<p class="chord-editor-hint misa-titulo-generado">📋 ${escapeHtml(tituloMisa(selectedFecha, selectedHora))}</p>` : ''}
+      ${selectedHora ? `<p class="chord-editor-hint misa-titulo-generado">📋 ${escapeHtml(tituloConFecha(selectedFecha, selectedHora))}</p>` : ''}
 
       <label>
         Filtrar por tiempo/tema litúrgico (acota las opciones de cada categoría)
@@ -243,7 +251,16 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
           : ''
       }
 
-      ${allMisas.length ? renderMisasGuardadas(allMisas, fechasHorasPublicadas, todayIso()) : ''}
+      ${
+        allMisas.length
+          ? renderMisasGuardadas(allMisas, fechasHorasPublicadas, todayIso(), {
+              cancionPorId,
+              categories,
+              puedeEditar,
+              seleccionada: `${selectedFecha}|${selectedHora}`,
+            })
+          : ''
+      }
 
       <!-- Siempre a la vista, al pie de la pantalla: no hace falta bajar toda
            la lista para guardar o ir a publicar. Va al final del contenido a
@@ -577,7 +594,7 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
     if (error || !data || data.length === 0) {
       importStatusEl.textContent = error
         ? 'No se pudo traer la lista publicada (revisá la conexión).'
-        : `Todavía no se publicó ninguna lista para ${tituloMisa(selectedFecha, selectedHora)}.`;
+        : `Todavía no se publicó ninguna lista para ${tituloConFecha(selectedFecha, selectedHora)}.`;
       importStatusEl.hidden = false;
       return;
     }
@@ -625,6 +642,55 @@ export async function renderMisaListView(container, { fecha, hora } = {}) {
     window.location.hash = destino;
   });
 
+  // "Copiar": crea una lista nueva con las mismas canciones para otra fecha
+  // (la de la semana pasada → la de este domingo). Copia solo las canciones:
+  // quiénes están asignados cambia de una semana a otra. La lista de origen
+  // no se toca.
+  container.querySelectorAll('.misa-guardada').forEach((fila) => {
+    const form = fila.querySelector('.misa-copiar-form');
+    const aviso = form.querySelector('.misa-copiar-aviso');
+    fila.querySelector('[data-copiar]')?.addEventListener('click', () => {
+      form.hidden = !form.hidden;
+      aviso.hidden = true;
+    });
+    form.querySelector('[data-cancelar-copia]').addEventListener('click', () => {
+      form.hidden = true;
+    });
+    form.querySelector('[data-confirmar-copia]').addEventListener('click', async () => {
+      const [fechaOrigen, horaOrigen] = form.dataset.origen.split('|');
+      const fechaNueva = form.querySelector('.copia-fecha').value;
+      const horaNueva = form.querySelector('.copia-hora').value;
+      const mostrarAviso = (texto) => {
+        aviso.textContent = texto;
+        aviso.hidden = false;
+      };
+      if (!fechaNueva) return mostrarAviso('Elegí la fecha a la que querés copiarla.');
+      if (fechaNueva === fechaOrigen && horaNueva === horaOrigen) {
+        return mostrarAviso('Es la misma fecha y horario de esta lista: elegí otra.');
+      }
+      const origen = await getMisa(space, fechaOrigen, horaOrigen);
+      if (!origen) return mostrarAviso('No se encontró la lista a copiar.');
+      const existente = await getMisa(space, fechaNueva, horaNueva);
+      const cantidad = existente ? contarCanciones(existente) : 0;
+      if (
+        cantidad > 0 &&
+        !window.confirm(
+          `Ya hay una lista armada para ${tituloConFecha(fechaNueva, horaNueva)} (${cantidad} canciones). ¿Reemplazarla por esta copia?`
+        )
+      ) {
+        return;
+      }
+      await saveMisa(space, fechaNueva, horaNueva, JSON.parse(JSON.stringify(origen.items)));
+      syncMisasNow(); // en segundo plano
+      const destino = `#/misa/${fechaNueva}/${encodeURIComponent(horaNueva)}`;
+      if (window.location.hash === destino) {
+        await renderMisaListView(container, { fecha: fechaNueva, hora: horaNueva });
+      } else {
+        window.location.hash = destino;
+      }
+    });
+  });
+
   // Al entrar a esta pantalla, se sincroniza en segundo plano — así, si
   // alguien del equipo armó o cambió una lista desde otro dispositivo,
   // aparece acá sin que haga falta tocar nada. Si trajo algo nuevo,
@@ -670,28 +736,65 @@ function renderCategoryRow(category, songs, selectedIds, puedeEditar, cancionPor
   `;
 }
 
-function renderMisasGuardadas(misas, fechasHorasPublicadas, hoy) {
+// Agrupadas por mes (el más nuevo primero) para encontrar una lista sin
+// scrollear todas: se muestran abiertos el mes más reciente, el de hoy y el
+// de la lista que se está mirando; el resto, plegados. Cada fila dice día,
+// fecha y horario, y una línea chica con lo que se cantó para reconocerla.
+function renderMisasGuardadas(misas, fechasHorasPublicadas, hoy, { cancionPorId, categories, puedeEditar, seleccionada }) {
+  const titulos = (id) => cancionPorId.get(id)?.title;
+  const mesActual = claveMes(hoy);
+  const grupos = agruparPorMes(misas);
   return `
     <div class="sidebar-group">
       <h3>Misas guardadas</h3>
-      <ul class="song-list">
-        ${misas
-          .map((misa) => {
-            const estado = estadoPublicacion(misa.fecha, misa.hora, fechasHorasPublicadas, hoy);
-            const horaSegment = encodeURIComponent(misa.hora || '');
-            return `
-          <li class="song-item">
-            <div class="misa-guardada-info">
-              <a href="#/misa/${misa.fecha}/${horaSegment}">${escapeHtml(tituloMisa(misa.fecha, misa.hora))}</a>
-              <span class="estado-badge ${estado.clase}">${estado.label}</span>
-            </div>
-            <a class="btn" href="#/publicar/${misa.fecha}/${horaSegment}">Publicar</a>
-          </li>`;
-          })
-          .join('')}
-      </ul>
+      ${grupos
+        .map((grupo, indice) => {
+          const abierto =
+            indice === 0 || grupo.clave === mesActual || grupo.misas.some((m) => `${m.fecha}|${m.hora || ''}` === seleccionada);
+          return `
+      <details class="misas-mes" ${abierto ? 'open' : ''}>
+        <summary>${escapeHtml(grupo.nombre)} <span class="misas-mes-cantidad">(${grupo.misas.length})</span></summary>
+        <ul class="song-list misas-mes-lista">
+          ${grupo.misas.map((misa) => renderMisaGuardada(misa, fechasHorasPublicadas, hoy, { titulos, categories, puedeEditar, seleccionada })).join('')}
+        </ul>
+      </details>`;
+        })
+        .join('')}
     </div>
   `;
+}
+
+function renderMisaGuardada(misa, fechasHorasPublicadas, hoy, { titulos, categories, puedeEditar, seleccionada }) {
+  const estado = estadoPublicacion(misa.fecha, misa.hora, fechasHorasPublicadas, hoy);
+  const horaSegment = encodeURIComponent(misa.hora || '');
+  const resumen = resumenCanciones(misa, titulos, categories);
+  const clave = `${misa.fecha}|${misa.hora || ''}`;
+  const sugerida = proximaFechaMismoDia(misa.fecha, hoy);
+  return `
+          <li class="song-item misa-guardada ${clave === seleccionada ? 'misa-guardada-actual' : ''}">
+            <div class="misa-guardada-info">
+              <div class="misa-guardada-texto">
+                <a href="#/misa/${misa.fecha}/${horaSegment}">${escapeHtml(tituloConFecha(misa.fecha, misa.hora))}</a>
+                ${resumen ? `<span class="misa-guardada-resumen">${escapeHtml(resumen)}</span>` : ''}
+              </div>
+              <span class="estado-badge ${estado.clase}">${estado.label}</span>
+            </div>
+            <div class="misa-guardada-acciones">
+              ${
+                puedeEditar && contarCanciones(misa) > 0
+                  ? `<button type="button" class="btn" data-copiar title="Crea una lista nueva con estas mismas canciones, para otra fecha">Copiar</button>`
+                  : ''
+              }
+              <a class="btn" href="#/publicar/${misa.fecha}/${horaSegment}">Publicar</a>
+            </div>
+            <div class="misa-copiar-form" data-origen="${clave}" hidden>
+              <label>Copiar a la fecha <input type="date" class="copia-fecha" value="${sugerida}" /></label>
+              <label>Horario <input type="time" class="copia-hora" value="${escapeAttr(misa.hora || '')}" /></label>
+              <button type="button" class="btn btn-accent" data-confirmar-copia>Crear copia</button>
+              <button type="button" class="btn" data-cancelar-copia>Cancelar</button>
+              <p class="misa-copiar-aviso warning-box" hidden></p>
+            </div>
+          </li>`;
 }
 
 // "Publicada ahora": es HOY (ese mismo horario incluido) y está publicada —

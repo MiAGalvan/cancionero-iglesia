@@ -23,7 +23,7 @@ import { getAllCategories, getCurrentSpaceKey, getSpaceLabel } from '../storage/
 import { getMisaSinSesion } from '../storage/misasSync.js';
 import { getPublicSongByUuid } from '../storage/publicCancionero.js';
 import { parseChordPro, renderSong } from '../viewer/songViewer.js';
-import { tituloMisa } from './misaListView.js';
+import { tituloConFecha } from '../liturgia/misasGuardadas.js';
 
 function toArray(value) {
   if (Array.isArray(value)) return value;
@@ -74,7 +74,7 @@ export async function renderEnsayoView(container, { fecha, hora = '' }) {
   container.innerHTML = `
     <div class="topbar">
       <a class="btn" href="${volverHref}">← Lista de misa</a>
-      <h2>Ensayo — ${escapeHtml(tituloMisa(fecha, hora))} — ${escapeHtml(getSpaceLabel(space))}</h2>
+      <h2>Ensayo — ${escapeHtml(tituloConFecha(fecha, hora))} — ${escapeHtml(getSpaceLabel(space))}</h2>
       <span></span>
     </div>
     <div class="form-view ensayo-view">

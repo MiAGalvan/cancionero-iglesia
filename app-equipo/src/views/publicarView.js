@@ -8,7 +8,7 @@ import { buildPublishPayload, publishMisa } from '../liturgia/publicar.js';
 import { getSession } from '../storage/auth.js';
 import { isSupabaseConfigured } from '../storage/supabaseClient.js';
 import { getCurrentSpaceKey, getSpaceLabel } from '../storage/settings.js';
-import { tituloMisa } from './misaListView.js';
+import { tituloConFecha } from '../liturgia/misasGuardadas.js';
 
 export async function renderPublicarView(container, { fecha, hora = '' }) {
   const misa = await getMisa(getCurrentSpaceKey(), fecha, hora);
@@ -32,7 +32,7 @@ export async function renderPublicarView(container, { fecha, hora = '' }) {
   container.innerHTML = `
     <div class="topbar">
       <a class="btn" href="${volverHref}">← Lista de misa</a>
-      <h2>Publicar — ${escapeHtml(tituloMisa(fecha, hora))} — ${escapeHtml(getSpaceLabel(getCurrentSpaceKey()))}</h2>
+      <h2>Publicar — ${escapeHtml(tituloConFecha(fecha, hora))} — ${escapeHtml(getSpaceLabel(getCurrentSpaceKey()))}</h2>
       <span></span>
     </div>
     <div class="form-view publicar-view">

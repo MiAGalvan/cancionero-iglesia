@@ -2864,3 +2864,99 @@ a {
 .misa-otras[open] > summary {
   margin-bottom: 10px;
 }
+
+/* --- Misas guardadas: agrupadas por mes --- */
+.misas-mes {
+  display: flex;
+  flex-direction: column;
+}
+
+.misas-mes > summary {
+  cursor: pointer;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-weight: 600;
+  list-style-position: inside;
+}
+
+.misas-mes[open] > summary {
+  margin-bottom: 8px;
+}
+
+.misas-mes-cantidad {
+  color: var(--text-dim);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+
+/* Sin el relleno de 16px que .song-list trae para la biblioteca. */
+.misas-mes-lista {
+  padding: 0 0 8px;
+}
+
+.misa-guardada {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.misa-guardada-actual {
+  border-color: var(--accent, #7fd8c4);
+}
+
+.misa-guardada-info {
+  flex: 1;
+  min-width: 220px;
+  justify-content: space-between;
+}
+
+.misa-guardada-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.misa-guardada-resumen {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.misa-guardada-acciones {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.misa-guardada-acciones .btn {
+  flex: none;
+}
+
+.misa-copiar-form {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.misa-copiar-form[hidden] {
+  display: none;
+}
+
+.misa-copiar-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.misa-copiar-aviso {
+  flex-basis: 100%;
+  margin: 0;
+}
